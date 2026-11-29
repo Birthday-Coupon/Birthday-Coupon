@@ -6,6 +6,7 @@ import {
   BarChart3,
   CheckCircle2,
   ClipboardList,
+  Flag,
   LifeBuoy,
   Megaphone,
   PlusCircle,
@@ -16,15 +17,52 @@ import {
 import { useAppData } from "@/lib/data/app-context";
 import { LegalityBadge } from "@/components/Badges";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-import type { ContactMessage, LegalityStatus, StoreSuggestion } from "@/lib/types";
+import type {
+  ContactMessage,
+  LegalityStatus,
+  Report,
+  ReportCategory,
+  StoreSuggestion,
+} from "@/lib/types";
 
-type AdminTab = "analytics" | "stores" | "contacts" | "suggestions" | "disputes" | "takedowns" | "banner" | "logs";
+type AdminTab =
+  | "analytics"
+  | "stores"
+  | "contacts"
+  | "suggestions"
+  | "disputes"
+  | "takedowns"
+  | "reports"
+  | "banner"
+  | "logs";
 
 interface PageViewRow {
   path: string;
   session_id: string;
   created_at: string;
 }
+
+const REPORT_CATEGORY_LABELS: Record<ReportCategory, string> = {
+  agreement_breach: "הפרת סיכום",
+  fraud: "חשד להונאה",
+  harassment: "הטרדה",
+  offensive_content: "תוכן פוגעני",
+  other: "אחר",
+};
+
+const REPORT_STATUS_LABELS: Record<Report["status"], string> = {
+  open: "פתוח",
+  in_review: "בטיפול",
+  resolved: "טופל",
+  dismissed: "נדחה",
+};
+
+const REPORT_STATUS_STYLES: Record<Report["status"], string> = {
+  open: "bg-rose-100 text-rose-900",
+  in_review: "bg-amber-100 text-amber-900",
+  resolved: "bg-emerald-100 text-emerald-900",
+  dismissed: "bg-slate-200 text-slate-800",
+};
 
 export default function AdminPage() {
   const {
@@ -43,6 +81,8 @@ export default function AdminPage() {
   const [pageViews, setPageViews] = useState<PageViewRow[]>([]);
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [storeSuggestions, setStoreSuggestions] = useState<StoreSuggestion[]>([]);
+  const [reports, setReports] = useState<Report[]>([]);
+  const [userNames, setUserNames] = useState<Record<string, string>>({});
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingStoreId, setEditingStoreId] = useState<string | null>(null);
   const [legalityStatus, setLegalityStatus] = useState<LegalityStatus>("conditional");
@@ -69,10 +109,34 @@ export default function AdminPage() {
         .select("path, session_id, created_at")
         .order("created_at", { ascending: false })
         .limit(5000),
-    ]).then(([cRes, sRes, pvRes]) => {
+      supabase.from("reports").select("*").order("created_at", { ascending: false }).limit(200),
+    ]).then(async ([cRes, sRes, pvRes, rRes]) => {
       if (cRes.data) setContactMessages(cRes.data as ContactMessage[]);
       if (sRes.data) setStoreSuggestions(sRes.data as StoreSuggestion[]);
       if (pvRes.data) setPageViews(pvRes.data as PageViewRow[]);
+      if (rRes.data) {
+        const rows = rRes.data as Report[];
+        setReports(rows);
+        const ids = [
+          ...new Set(
+            rows
+              .flatMap((r) => [r.reporter_id, r.reported_user_id])
+              .filter((id): id is string => Boolean(id))
+          ),
+        ];
+        if (ids.length === 0) return;
+        const { data: people } = await supabase
+          .from("users")
+          .select("id, display_name")
+          .in("id", ids);
+        if (people) {
+          setUserNames(
+            Object.fromEntries(
+              (people as { id: string; display_name: string }[]).map((p) => [p.id, p.display_name])
+            )
+          );
+        }
+      }
     });
   }, [mode, isStaff]);
 
@@ -125,6 +189,52 @@ export default function AdminPage() {
       prev.map((s) => (s.id === sug.id ? { ...s, status, admin_note: note, reviewed_at: now } : s))
     );
     setFeedback(`סטטוס ההצעה עבור ${sug.store_name} עודכן.`);
+  };
+
+  const updateReport = async (report: Report, status: Report["status"]) => {
+    const note = (replyDrafts[report.id] ?? "").trim();
+    const now = new Date().toISOString();
+    const resolvedAt = status === "resolved" || status === "dismissed" ? now : null;
+    if (mode === "supabase") {
+      const supabase = createSupabaseBrowserClient();
+      const { error } = await supabase!
+        .from("reports")
+        .update({
+          status,
+          admin_note: note || null,
+          assigned_admin_id: currentUser?.id ?? null,
+          resolved_at: resolvedAt,
+        })
+        .eq("id", report.id);
+      if (error) {
+        setFeedback(`עדכון הדיווח נכשל: ${error.message}`);
+        return;
+      }
+      if (status === "resolved" || status === "dismissed") {
+        await supabase!.from("notifications").insert({
+          user_id: report.reporter_id,
+          type: "report_reviewed",
+          title: "עדכון על הדיווח שלך",
+          body:
+            note ||
+            (status === "resolved"
+              ? "הדיווח טופל על ידי צוות האתר."
+              : "הדיווח נבדק ולא נמצאה הפרה."),
+          link: "/safety",
+        });
+      }
+    }
+    setReports((prev) =>
+      prev.map((r) =>
+        r.id === report.id ? { ...r, status, admin_note: note || null, resolved_at: resolvedAt } : r
+      )
+    );
+    setReplyDrafts((prev) => {
+      const next = { ...prev };
+      delete next[report.id];
+      return next;
+    });
+    setFeedback("סטטוס הדיווח עודכן.");
   };
 
   if (!currentUser || !isStaff) {
@@ -195,6 +305,11 @@ export default function AdminPage() {
           { key: "suggestions" as const, label: `הצעות לחנויות (${storeSuggestions.length})`, icon: PlusCircle },
           { key: "disputes" as const, label: `מחלוקות (${disputes.length})`, icon: ShieldAlert },
           { key: "takedowns" as const, label: `בקשות הסרה (${takedowns.length})`, icon: ClipboardList },
+          {
+            key: "reports" as const,
+            label: `דיווחים פתוחים (${reports.filter((r) => r.status === "open" || r.status === "in_review").length})`,
+            icon: Flag,
+          },
           { key: "banner" as const, label: "באנר מערכת", icon: Megaphone },
           { key: "logs" as const, label: `יומן פעולות (${adminLogs.length})`, icon: CheckCircle2 },
         ].map((t) => {
@@ -567,6 +682,97 @@ export default function AdminPage() {
                   <p className="mt-2 text-[#382759]">{t.details}</p>
                 </div>
               ))
+            )}
+          </div>
+        )}
+
+        {tab === "reports" && (
+          <div className="space-y-4">
+            {reports.length === 0 ? (
+              <div className="clay-card p-8 text-center text-sm text-[#5a4c73]">
+                אין דיווחי משתמשים כרגע.
+              </div>
+            ) : (
+              [...reports]
+                .sort((a, b) => {
+                  const weight = (status: Report["status"]) =>
+                    status === "open" ? 0 : status === "in_review" ? 1 : 2;
+                  return weight(a.status) - weight(b.status);
+                })
+                .map((r) => (
+                  <div key={r.id} className="clay-card p-5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="font-bold text-[#241938]">
+                        {REPORT_CATEGORY_LABELS[r.category] ?? r.category}
+                      </h2>
+                      <span
+                        className={`rounded-full px-3 py-0.5 text-xs font-bold ${REPORT_STATUS_STYLES[r.status]}`}
+                      >
+                        {REPORT_STATUS_LABELS[r.status]}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#66548a]">
+                      מדווח/ת: <strong>{userNames[r.reporter_id] ?? "משתמש/ת"}</strong>
+                      {r.reported_user_id && (
+                        <>
+                          {" "}• על: <strong>{userNames[r.reported_user_id] ?? "משתמש/ת"}</strong>
+                        </>
+                      )}{" "}
+                      • {r.created_at.slice(0, 10)}
+                    </p>
+                    <p className="text-sm text-[#382759] whitespace-pre-wrap">{r.description}</p>
+                    {r.admin_note && (
+                      <div className="rounded-xl border border-[#dfd2fb] bg-[#f3ecff] p-3 text-xs text-[#3b226b]">
+                        <strong>הערת מודרציה:</strong> {r.admin_note}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {r.request_id && (
+                        <Link
+                          href={`/requests/view?id=${r.request_id}`}
+                          className="rounded-full border border-[#dfd2fb] px-4 py-1.5 text-xs font-bold text-[#4b2e83]"
+                        >
+                          צפייה בבקשה
+                        </Link>
+                      )}
+                      {(r.status === "open" || r.status === "in_review") && (
+                        <>
+                          <input
+                            value={replyDrafts[r.id] ?? ""}
+                            onChange={(e) =>
+                              setReplyDrafts((p) => ({ ...p, [r.id]: e.target.value }))
+                            }
+                            placeholder="הערת מודרציה (תישלח למדווח/ת)..."
+                            className="flex-1 min-w-[200px] rounded-xl border border-[#dfd2fb] bg-[#fbf9ff] px-3 py-2 text-xs"
+                          />
+                          {r.status === "open" && (
+                            <button
+                              type="button"
+                              onClick={() => void updateReport(r, "in_review")}
+                              className="rounded-full bg-amber-100 px-4 py-2 text-xs font-bold text-amber-900"
+                            >
+                              קח לטיפול
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void updateReport(r, "resolved")}
+                            className="rounded-full bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-900"
+                          >
+                            טופל — סגירה
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void updateReport(r, "dismissed")}
+                            className="rounded-full bg-slate-200 px-4 py-2 text-xs font-bold text-slate-800"
+                          >
+                            דחייה
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))
             )}
           </div>
         )}

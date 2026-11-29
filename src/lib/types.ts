@@ -55,6 +55,23 @@ export type ReportCategory =
   | "offensive_content"
   | "other";
 
+export type ReportStatus = "open" | "in_review" | "resolved" | "dismissed";
+
+export interface Report {
+  id: string;
+  reporter_id: string;
+  reported_user_id: string | null;
+  request_id: string | null;
+  message_id: string | null;
+  category: ReportCategory;
+  description: string;
+  status: ReportStatus;
+  assigned_admin_id: string | null;
+  admin_note: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
 export interface Category {
   id: string;
   slug: string;
