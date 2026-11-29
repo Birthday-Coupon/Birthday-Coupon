@@ -10,7 +10,7 @@
 ## ארכיטקטורה טכנולוגית
 - **Frontend & Server:** Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 (RTL עברית, נגישות WCAG 2.1 AA, עיצוב תלת-ממד פסטלי לבנדר וצהוב חמאתי).
 - **Database & Auth:** Supabase PostgreSQL + Supabase Auth + Row Level Security (RLS) מלא על כל טבלה + פונקציות RPC אטומיות למניעת מירוצים (Race Conditions).
-- **Email Abstraction:** שכבת הפשטה (`src/lib/services/email`) התומכת ב-Resend בייצור וב-Console Logger בפיתוח.
+- **התראות:** התראות in-app (טבלת `notifications` + Realtime) והתראות דפדפן דרך Service Worker. **אין שליחת מייל ואין Push ברקע** — `email_enabled` נשאר `false` בכוונה, ולכן משתמש שלא נכנס לאתר לא יקבל עדכון. שכבת מייל (Resend) טרם מומשה.
 - **Deployment & Cron:** GitHub Pages (static export) + Supabase `pg_cron`. אין שרת Node בייצור, ולכן אין API routes ואין Vercel Cron.
 
 ## מכונת מצבים (State Machines — סעיף 5)
@@ -41,21 +41,26 @@
 ## הרצה מקומית ובדיקות
 ```bash
 npm install
-npm run test       # הרצת בדיקות יחידה (State Machine, Eligibility Windows, Feb 29, Age 18+, Legality Gate)
+npm run test       # בדיקות יחידה (State Machine, Eligibility, Legality Gate, Notification/Watch view models)
 npm run typecheck  # בדיקת TypeScript
+npm run lint       # ESLint
 npm run build      # בניית ייצור
 npm run dev        # פיתוח מקומי (http://localhost:3000)
 ```
 
-## חיבור ל-Supabase ופריסה ב-Vercel
+## חיבור ל-Supabase ופריסה
+
+האתר נבנה כ-static export ומוגש מ-GitHub Pages. אין שרת Node בייצור, ולכן אין API routes ואין Vercel Cron — כל המשימות המתוזמנות רצות ב-`pg_cron` שבתוך Supabase.
+
 1. צור פרויקט חדש ב-[Supabase](https://supabase.com/dashboard).
-2. פתח את **SQL Editor** והרץ לפי הסדר:
-   - `supabase/migrations/0001_initial_schema.sql`
-   - `supabase/migrations/0002_scheduled_jobs.sql`
-   - `supabase/seed/stores_seed.sql` (מאגר 9 החנויות שנבדקו)
-3. ב-**Project Settings → API** העתק את `Project URL`, `anon public key`, ו-`service_role key`.
-4. העתק את `.env.example` ל-`.env.local` ומלא את המפתחות.
-5. ייבא את הריפוזיטורי ל-[Vercel](https://vercel.com/new), הזן את אותם משתני סביבה (כולל `CRON_SECRET`), ולחץ **Deploy**.
+2. פתח את **SQL Editor** והרץ את **כל** קבצי `supabase/migrations/` לפי הסדר המספרי, `0001` עד `0018`. מיגרציות `0016`–`0018` (תאריך ישראל בחלון הזכאות, הרשאות צוות לדיווחים, התראת צוות על דיווח חדש) לא רצות מעצמן ושכחה שלהן משאירה את ממשק הניהול וההתראות חלקיים.
+3. הרץ את `supabase/seed/stores_seed.sql` ואת `stores_seed_batch2.sql`, וודא ש-`pg_cron` פעיל (התזמון של `run_scheduled_maintenance()` מוגדר ב-`0003`).
+4. ב-**Project Settings → API** העתק את `Project URL` ואת ה-`anon public key`.
+5. ב-GitHub: **Settings → Secrets and variables → Actions → Variables** הגדר `NEXT_PUBLIC_SUPABASE_URL` ו-`NEXT_PUBLIC_SUPABASE_ANON_KEY`. הם נקראים בזמן build, ולכן כל שינוי בהם מחייב build מחדש.
+6. ב-Supabase: **Authentication → URL Configuration** הוסף את כתובת האתר ואת `<origin>/auth/reset/` ל-Redirect URLs, אחרת קישור איפוס הסיסמה לא יחזור לאתר.
+7. דחיפה ל-`main` מפעילה את `deploy-pages.yml`, ו-`ci.yml` מריץ typecheck, lint, unit tests ו-build על כל PR.
+
+`SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `EMAIL_PROVIDER` ו-`CRON_SECRET` ב-`.env.example` נשארו משלב תכנון קודם ואינם בשימוש: אין לקוח או workflow שקורא אותם, ואין להעביר אותם לקוד לקוח.
 
 ## מסמכים נוספים
 - [הנחיות מדיניות תוכן וחוקיות לצוות הניהול](docs/CONTENT_AND_LEGAL_POLICY.md)

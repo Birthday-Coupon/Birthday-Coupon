@@ -72,9 +72,14 @@ export default function LoginPage() {
           </div>
 
           <div>
-            <label htmlFor="login-password" className="block text-xs font-bold text-[#4b2e83] mb-1">
-              סיסמה
-            </label>
+            <div className="mb-1 flex items-baseline justify-between">
+              <label htmlFor="login-password" className="block text-xs font-bold text-[#4b2e83]">
+                סיסמה
+              </label>
+              <Link href="/auth/reset" className="text-xs font-bold text-[#4b2e83] underline">
+                שכחת סיסמה?
+              </Link>
+            </div>
             <input
               id="login-password"
               type="password"
