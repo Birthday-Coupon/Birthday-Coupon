@@ -55,6 +55,22 @@ export function resolveBirthdayForYear(birthMonth: number, birthDay: number, yea
 }
 
 /**
+ * Extracts the day-of-month from a stored birth date (YYYY-MM-DD).
+ * Falls back when the private birth date is unavailable (e.g. demo mode),
+ * so the eligibility window never silently anchors on a guessed day.
+ */
+export function birthDayFromIso(
+  birthDateIso: string | null | undefined,
+  fallback = 15
+): number {
+  if (!birthDateIso) return fallback;
+  const match = /^\d{4}-\d{2}-(\d{2})$/.exec(birthDateIso);
+  if (!match) return fallback;
+  const day = Number(match[1]);
+  return day >= 1 && day <= 31 ? day : fallback;
+}
+
+/**
  * Computes eligibility window for a birthday benefit, handling:
  * - Asia/Jerusalem dates
  * - Feb 29 in non-leap years -> Feb 28

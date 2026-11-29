@@ -6,7 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AlertTriangle, Calendar, CheckCircle2, Gift, ShieldCheck } from "lucide-react";
 import { useAppData } from "@/lib/data/app-context";
 import { evaluateStoreLegalityGate } from "@/lib/domain/legality-gate";
-import { computeEligibilityWindow, getTodayInIsrael } from "@/lib/domain/eligibility-window";
+import {
+  birthDayFromIso,
+  computeEligibilityWindow,
+  getTodayInIsrael,
+} from "@/lib/domain/eligibility-window";
 import type { EligibilityWindowType } from "@/lib/types";
 
 function PublishBenefitForm() {
@@ -14,7 +18,7 @@ function PublishBenefitForm() {
   const searchParams = useSearchParams();
   const initialStoreId = searchParams.get("store") ?? "";
 
-  const { stores, currentUser, publishBenefit } = useAppData();
+  const { stores, currentUser, currentUserBirthDate, publishBenefit } = useAppData();
   const approvedStores = useMemo(
     () => stores.filter((s) => evaluateStoreLegalityGate(s).canAcceptRequests),
     [stores]
@@ -41,7 +45,7 @@ function PublishBenefitForm() {
     if (!currentUser || !selectedStore) return null;
     return computeEligibilityWindow({
       birthMonth: currentUser.birth_month,
-      birthDay: 15,
+      birthDay: birthDayFromIso(currentUserBirthDate),
       referenceYear: currentYear,
       windowType,
       daysBefore: selectedStore.default_window_days_before,
@@ -49,7 +53,7 @@ function PublishBenefitForm() {
       customStart,
       customEnd,
     });
-  }, [currentUser, selectedStore, currentYear, windowType, customStart, customEnd]);
+  }, [currentUser, currentUserBirthDate, selectedStore, currentYear, windowType, customStart, customEnd]);
 
   if (!currentUser) {
     return (

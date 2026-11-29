@@ -6,6 +6,7 @@ import {
   validateRequestTransition,
 } from "@/lib/domain/state-machine";
 import {
+  birthDayFromIso,
   computeEligibilityWindow,
   isDateWithinWindow,
   resolveBirthdayForYear,
@@ -151,6 +152,14 @@ describe("Eligibility Windows & 18+ Age Gate (Spec v2 Section 6 & Scenarios 15, 
   it("resolves Feb 29 to Feb 28 in non-leap years and keeps Feb 29 in leap years (Scenario 16)", () => {
     expect(resolveBirthdayForYear(2, 29, 2026)).toBe("2026-02-28");
     expect(resolveBirthdayForYear(2, 29, 2028)).toBe("2028-02-29");
+  });
+
+  it("anchors the window on the stored birth day instead of a hardcoded day", () => {
+    expect(birthDayFromIso("1995-07-23")).toBe(23);
+    expect(birthDayFromIso("2000-02-29")).toBe(29);
+    expect(birthDayFromIso(null)).toBe(15);
+    expect(birthDayFromIso("1995-07-00")).toBe(15);
+    expect(birthDayFromIso("not-a-date")).toBe(15);
   });
 
   it("computes cross-year Dec–Jan windows accurately (Section 6.4)", () => {

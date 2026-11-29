@@ -26,6 +26,7 @@ import {
   validateRequestTransition,
 } from "@/lib/domain/state-machine";
 import {
+  birthDayFromIso,
   computeEligibilityWindow,
   getTodayInIsrael,
   isDateWithinWindow,
@@ -156,7 +157,7 @@ interface AppContextValue {
     contactRole: string;
     requestType: "takedown" | "correction";
     details: string;
-  }) => Promise<{ ok: boolean }>;
+  }) => Promise<{ ok: boolean; error?: string }>;
   reviewStoreLegality: (input: {
     storeId: string;
     legalityStatus: LegalityStatus;
@@ -603,6 +604,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         created_at: new Date().toISOString(),
       };
       if (data.session) {
+        setCurrentUserBirthDate(input.birthDate);
         setState((prev) => ({ ...prev, currentUserId: newUser.id, users: [newUser] }));
       }
       return { ok: true };
@@ -621,6 +623,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       roles: ["user"],
       created_at: new Date().toISOString(),
     };
+    setCurrentUserBirthDate(input.birthDate);
     setState((prev) => ({
       ...prev,
       currentUserId: newUser.id,
@@ -637,10 +640,16 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       if (error || !data.user) {
         return { ok: false, error: "אימייל או סיסמה שגויים." };
       }
-      const [{ data: initialProfile }, { data: rolesData }] = await Promise.all([
-        supabase.from("users").select("*").eq("id", data.user.id).maybeSingle(),
-        supabase.from("user_roles").select("role").eq("user_id", data.user.id),
-      ]);
+      const [{ data: initialProfile }, { data: rolesData }, { data: privateData }] =
+        await Promise.all([
+          supabase.from("users").select("*").eq("id", data.user.id).maybeSingle(),
+          supabase.from("user_roles").select("role").eq("user_id", data.user.id),
+          supabase
+            .from("user_private")
+            .select("birth_date")
+            .eq("user_id", data.user.id)
+            .maybeSingle(),
+        ]);
       let profile = initialProfile;
       if (!profile) {
         const fallbackName =
@@ -671,6 +680,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           users: [loggedUser, ...prev.users.filter((u) => u.id !== loggedUser.id)],
         }));
       }
+      // Never keep a previous account's birth date in memory after a new login.
+      setCurrentUserBirthDate(privateData?.birth_date ? String(privateData.birth_date) : null);
       return { ok: true };
     }
 
@@ -690,6 +701,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const supabase = createSupabaseBrowserClient();
       await supabase?.auth.signOut();
     }
+    setCurrentUserBirthDate(null);
     setState((prev) => ({ ...prev, currentUserId: null }));
   };
 
@@ -769,6 +781,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       if (error) return { ok: false, error: error.message };
       await supabase?.auth.signOut();
     }
+    setCurrentUserBirthDate(null);
     setState((prev) => ({
       ...prev,
       currentUserId: null,
@@ -795,7 +808,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     const year = Number(today.split("-")[0]);
     const window = computeEligibilityWindow({
       birthMonth: currentUser.birth_month,
-      birthDay: 15,
+      birthDay: birthDayFromIso(currentUserBirthDate),
       referenceYear: year,
       windowType: input.windowType,
       daysBefore: input.daysBefore ?? store.default_window_days_before,
@@ -1364,22 +1377,61 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
   const toggleMutualPhoneConsent = async (requestId: string) => {
     if (!currentUser) return;
+    const request = state.requests.find((r) => r.id === requestId);
+    if (!request) return;
+    const isBuyer = request.buyer_id === currentUser.id;
+    const isOwner = request.benefit_owner_id === currentUser.id;
+    if (!isBuyer && !isOwner) return;
+
+    const nextValue = isBuyer
+      ? !request.buyer_mutual_phone_consent
+      : !request.owner_mutual_phone_consent;
+
+    if (mode === "supabase") {
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) return;
+      // Consent must be persisted, otherwise the other party never sees it.
+      const { error } = await supabase
+        .from("purchase_requests")
+        .update({
+          [isBuyer ? "buyer_mutual_phone_consent" : "owner_mutual_phone_consent"]: nextValue,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", requestId);
+      if (error) return;
+    }
+
     setState((prev) => ({
       ...prev,
       requests: prev.requests.map((r) => {
         if (r.id !== requestId) return r;
-        if (r.buyer_id === currentUser.id) {
-          return { ...r, buyer_mutual_phone_consent: !r.buyer_mutual_phone_consent };
-        }
-        if (r.benefit_owner_id === currentUser.id) {
-          return { ...r, owner_mutual_phone_consent: !r.owner_mutual_phone_consent };
-        }
-        return r;
+        return isBuyer
+          ? { ...r, buyer_mutual_phone_consent: nextValue }
+          : { ...r, owner_mutual_phone_consent: nextValue };
       }),
     }));
   };
 
   const reportMessage = async (messageId: string) => {
+    if (!currentUser) return;
+    const message = state.messages.find((m) => m.id === messageId);
+    if (!message || message.sender_id === currentUser.id) return;
+
+    if (mode === "supabase") {
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) return;
+      // A message report is a row in `reports`; the messages table has no UPDATE policy.
+      const { error } = await supabase.from("reports").insert({
+        reporter_id: currentUser.id,
+        reported_user_id: message.sender_id,
+        request_id: message.request_id,
+        message_id: message.id,
+        category: "other",
+        description: `דיווח על הודעה בצ׳אט: ${message.body}`.slice(0, 2000),
+      });
+      if (error) return;
+    }
+
     setState((prev) => ({
       ...prev,
       messages: prev.messages.map((m) => (m.id === messageId ? { ...m, reported: true } : m)),
@@ -1437,7 +1489,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     };
     if (mode === "supabase") {
       const supabase = createSupabaseBrowserClient();
-      await supabase?.from("store_takedown_requests").insert({
+      if (!supabase) return { ok: false, error: "חיבור Supabase אינו זמין." };
+      const { error } = await supabase.from("store_takedown_requests").insert({
         store_id: item.store_id,
         store_name_submitted: item.store_name_submitted,
         contact_name: item.contact_name,
@@ -1446,12 +1499,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
         request_type: item.request_type,
         details: item.details,
       });
-    } else {
-      await fetch("/api/takedown", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(item),
-      }).catch(() => {});
+      if (error) return { ok: false, error: error.message };
     }
 
     setState((prev) => ({
@@ -1471,8 +1519,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
 
     if (mode === "supabase") {
       const supabase = createSupabaseBrowserClient();
-      await supabase
-        ?.from("stores")
+      if (!supabase) return { ok: false, error: "חיבור Supabase אינו זמין." };
+      const { error } = await supabase
+        .from("stores")
         .update({
           legality_status: input.legalityStatus,
           terms_quoted_clause: input.quotedClause,
@@ -1482,6 +1531,7 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           next_review_at: nextReview,
         })
         .eq("id", input.storeId);
+      if (error) return { ok: false, error: error.message };
     }
 
     setState((prev) => ({
@@ -1543,7 +1593,11 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     }
     const dispute = state.disputes.find((d) => d.id === disputeId);
     if (!dispute) return { ok: false, error: "המחלוקת לא נמצאה." };
-    await transitionRequest(dispute.request_id, outcome, note);
+    const transition = await transitionRequest(dispute.request_id, outcome, note);
+    if (!transition.ok) {
+      // Do not close the dispute locally when the request transition failed.
+      return { ok: false, error: transition.error ?? "לא ניתן לסגור את המחלוקת." };
+    }
     const now = new Date().toISOString();
     setState((prev) => ({
       ...prev,

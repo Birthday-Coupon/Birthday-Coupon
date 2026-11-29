@@ -2,7 +2,7 @@
 
 import React, { Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, FileWarning } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileWarning } from "lucide-react";
 import { useAppData } from "@/lib/data/app-context";
 
 function TakedownFormContent() {
@@ -17,22 +17,34 @@ function TakedownFormContent() {
   const [requestType, setRequestType] = useState<"takedown" | "correction">("takedown");
   const [details, setDetails] = useState("");
   const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     const matched = stores.find(
       (s) => s.name_he === storeName || s.name.toLowerCase() === storeName.toLowerCase()
     );
-    await submitTakedown({
-      storeId: matched?.id,
-      storeName,
-      contactName,
-      contactEmail,
-      contactRole,
-      requestType,
-      details,
-    });
-    setDone(true);
+    setSubmitting(true);
+    try {
+      const res = await submitTakedown({
+        storeId: matched?.id,
+        storeName,
+        contactName,
+        contactEmail,
+        contactRole,
+        requestType,
+        details,
+      });
+      if (!res.ok) {
+        setError(res.error ?? "לא ניתן לשלוח את הפנייה. נסו שוב מאוחר יותר.");
+        return;
+      }
+      setDone(true);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -146,8 +158,22 @@ function TakedownFormContent() {
               />
             </div>
 
-            <button type="submit" className="clay-btn-primary w-full py-3 text-sm font-bold">
-              שליחת פנייה לצוות האתר
+            {error && (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-2xl bg-rose-100 p-3 text-xs font-bold text-rose-900"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="clay-btn-primary w-full py-3 text-sm font-bold disabled:opacity-60"
+            >
+              {submitting ? "שולח..." : "שליחת פנייה לצוות האתר"}
             </button>
           </form>
         )}
