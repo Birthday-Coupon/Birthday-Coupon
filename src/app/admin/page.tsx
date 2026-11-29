@@ -64,6 +64,85 @@ const REPORT_STATUS_STYLES: Record<Report["status"], string> = {
   dismissed: "bg-slate-200 text-slate-800",
 };
 
+// Sample rows for demo mode, so the moderation queue can be inspected without
+// a Supabase project. They mirror the demo users in seed-stores.ts.
+const DEMO_REPORTS: Report[] = [
+  {
+    id: "report-demo-1",
+    reporter_id: "demo-buyer-1",
+    reported_user_id: "demo-owner-1",
+    request_id: null,
+    message_id: null,
+    category: "fraud",
+    description: "סוכם על הנחה של 20% אבל בקופה נאמר שאין כזו הטבה, וביקשו שאעביר תשלום בהעברה אישית.",
+    status: "open",
+    assigned_admin_id: null,
+    admin_note: null,
+    created_at: "2026-11-27T09:15:00Z",
+    resolved_at: null,
+  },
+  {
+    id: "report-demo-2",
+    reporter_id: "demo-owner-1",
+    reported_user_id: "demo-buyer-1",
+    request_id: null,
+    message_id: null,
+    category: "harassment",
+    description: "אחרי שהבקשה נדחתה המשיך לשלוח הודעות בצ׳אט גם אחרי שביקשתי שיפסיק.",
+    status: "in_review",
+    assigned_admin_id: "demo-admin-1",
+    admin_note: "נפתח בירור מול שני הצדדים.",
+    created_at: "2026-11-25T18:40:00Z",
+    resolved_at: null,
+  },
+  {
+    id: "report-demo-3",
+    reporter_id: "demo-buyer-1",
+    reported_user_id: null,
+    request_id: null,
+    message_id: null,
+    category: "offensive_content",
+    description: "בתיאור ההטבה הופיעו מילים פוגעניות.",
+    status: "resolved",
+    assigned_admin_id: "demo-admin-1",
+    admin_note: "התוכן הוסר והבעלים קיבל אזהרה.",
+    created_at: "2026-11-20T11:05:00Z",
+    resolved_at: "2026-11-21T08:30:00Z",
+  },
+];
+
+const DEMO_USER_NAMES: Record<string, string> = {
+  "demo-buyer-1": "איתי ק. (הדגמה)",
+  "demo-owner-1": "נועה מ. (הדגמה)",
+  "demo-admin-1": "מנהל מערכת (הדגמה)",
+};
+
+function LoadErrorCard({
+  what,
+  message,
+  onRetry,
+}: {
+  what: string;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div role="alert" className="clay-card border border-rose-200 p-6 text-center">
+      <p className="text-sm font-extrabold text-rose-900">טעינת {what} נכשלה</p>
+      <p className="mt-2 text-xs text-rose-800">
+        הנתונים חסרים או חלקיים, ולכן אפס אינו אומר שאין נתונים. השגיאה מהשרת: {message}
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-4 rounded-full bg-rose-100 px-4 py-2 text-xs font-bold text-rose-900"
+      >
+        ניסיון טעינה חוזר
+      </button>
+    </div>
+  );
+}
+
 export default function AdminPage() {
   const {
     mode,
@@ -83,6 +162,9 @@ export default function AdminPage() {
   const [storeSuggestions, setStoreSuggestions] = useState<StoreSuggestion[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [reportsError, setReportsError] = useState<string | null>(null);
+  const [contactsError, setContactsError] = useState<string | null>(null);
+  const [suggestionsError, setSuggestionsError] = useState<string | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [userNames, setUserNames] = useState<Record<string, string>>({});
   const [reloadKey, setReloadKey] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -104,6 +186,9 @@ export default function AdminPage() {
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
     setReportsError(null);
+    setContactsError(null);
+    setSuggestionsError(null);
+    setAnalyticsError(null);
     void Promise.all([
       supabase.from("contact_messages").select("*").order("created_at", { ascending: false }),
       supabase.from("store_suggestions").select("*").order("created_at", { ascending: false }),
@@ -114,9 +199,24 @@ export default function AdminPage() {
         .limit(5000),
       supabase.from("reports").select("*").order("created_at", { ascending: false }).limit(200),
     ]).then(async ([cRes, sRes, pvRes, rRes]) => {
-      if (cRes.data) setContactMessages(cRes.data as ContactMessage[]);
-      if (sRes.data) setStoreSuggestions(sRes.data as StoreSuggestion[]);
-      if (pvRes.data) setPageViews(pvRes.data as PageViewRow[]);
+      if (cRes.error) {
+        setContactMessages([]);
+        setContactsError(cRes.error.message);
+      } else if (cRes.data) {
+        setContactMessages(cRes.data as ContactMessage[]);
+      }
+      if (sRes.error) {
+        setStoreSuggestions([]);
+        setSuggestionsError(sRes.error.message);
+      } else if (sRes.data) {
+        setStoreSuggestions(sRes.data as StoreSuggestion[]);
+      }
+      if (pvRes.error) {
+        setPageViews([]);
+        setAnalyticsError(pvRes.error.message);
+      } else if (pvRes.data) {
+        setPageViews(pvRes.data as PageViewRow[]);
+      }
       if (rRes.error) {
         // A failed read used to be indistinguishable from an empty queue, so a
         // moderation backlog could look like "nothing to do".
@@ -147,6 +247,13 @@ export default function AdminPage() {
       }
     });
   }, [mode, isStaff, reloadKey]);
+
+  useEffect(() => {
+    if (mode !== "demo") return;
+    setReportsError(null);
+    setReports(DEMO_REPORTS);
+    setUserNames(DEMO_USER_NAMES);
+  }, [mode]);
 
   const handleReplyContact = async (msg: ContactMessage) => {
     const reply = (replyDrafts[msg.id] ?? "").trim();
@@ -348,6 +455,15 @@ export default function AdminPage() {
 
       <div className="mt-6">
         {tab === "analytics" && (() => {
+          if (analyticsError) {
+            return (
+              <LoadErrorCard
+                what="הסטטיסטיקות"
+                message={analyticsError}
+                onRetry={() => setReloadKey((key) => key + 1)}
+              />
+            );
+          }
           const nowMs = Date.now();
           const dayAgo = nowMs - 86_400_000;
           const weekAgo = nowMs - 7 * 86_400_000;
@@ -512,7 +628,13 @@ export default function AdminPage() {
 
         {tab === "contacts" && (
           <div className="space-y-4">
-            {contactMessages.length === 0 ? (
+            {contactsError ? (
+              <LoadErrorCard
+                what="הפניות"
+                message={contactsError}
+                onRetry={() => setReloadKey((key) => key + 1)}
+              />
+            ) : contactMessages.length === 0 ? (
               <div className="clay-card p-8 text-center text-sm text-[#5a4c73]">
                 אין פניות משתמשים כרגע.
               </div>
@@ -558,7 +680,13 @@ export default function AdminPage() {
 
         {tab === "suggestions" && (
           <div className="space-y-4">
-            {storeSuggestions.length === 0 ? (
+            {suggestionsError ? (
+              <LoadErrorCard
+                what="הצעות החנויות"
+                message={suggestionsError}
+                onRetry={() => setReloadKey((key) => key + 1)}
+              />
+            ) : storeSuggestions.length === 0 ? (
               <div className="clay-card p-8 text-center text-sm text-[#5a4c73]">
                 אין הצעות לחנויות חדשות כרגע.
               </div>
@@ -697,19 +825,11 @@ export default function AdminPage() {
         {tab === "reports" && (
           <div className="space-y-4">
             {reportsError ? (
-              <div role="alert" className="clay-card border border-rose-200 p-6 text-center">
-                <p className="text-sm font-extrabold text-rose-900">טעינת הדיווחים נכשלה</p>
-                <p className="mt-2 text-xs text-rose-800">
-                  לא ניתן לדעת אם יש דיווחים ממתינים. השגיאה מהשרת: {reportsError}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setReloadKey((key) => key + 1)}
-                  className="mt-4 rounded-full bg-rose-100 px-4 py-2 text-xs font-bold text-rose-900"
-                >
-                  ניסיון טעינה חוזר
-                </button>
-              </div>
+              <LoadErrorCard
+                what="הדיווחים"
+                message={reportsError}
+                onRetry={() => setReloadKey((key) => key + 1)}
+              />
             ) : reports.length === 0 ? (
               <div className="clay-card p-8 text-center text-sm text-[#5a4c73]">
                 אין דיווחי משתמשים כרגע.
