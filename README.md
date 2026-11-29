@@ -11,7 +11,7 @@
 - **Frontend & Server:** Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 (RTL עברית, נגישות WCAG 2.1 AA, עיצוב תלת-ממד פסטלי לבנדר וצהוב חמאתי).
 - **Database & Auth:** Supabase PostgreSQL + Supabase Auth + Row Level Security (RLS) מלא על כל טבלה + פונקציות RPC אטומיות למניעת מירוצים (Race Conditions).
 - **Email Abstraction:** שכבת הפשטה (`src/lib/services/email`) התומכת ב-Resend בייצור וב-Console Logger בפיתוח.
-- **Deployment & Cron:** Vercel + Vercel Cron (או Supabase `pg_cron`).
+- **Deployment & Cron:** GitHub Pages (static export) + Supabase `pg_cron`. אין שרת Node בייצור, ולכן אין API routes ואין Vercel Cron.
 
 ## מכונת מצבים (State Machines — סעיף 5)
 ### סטטוס הטבה (`benefit_status`)
@@ -31,7 +31,7 @@
 - **שער חוקיות:** ברירת מחדל מחמירה — חנויות `prohibited` ו-`unverified` מוצגות למידע בלבד עם `noindex` וללא אפשרות לפרסם הטבות או לשלוח בקשות.
 
 ## סדר הפעלת משימות מתוזמנות (Scheduled Jobs)
-הפונקציה `public.run_scheduled_maintenance()` ב-`supabase/migrations/0002_scheduled_jobs.sql` (מופעלת כל שעה דרך `vercel.json` -> `/api/cron/maintenance` עם כותרת `Authorization: Bearer <CRON_SECRET>`, או דרך `pg_cron` ב-Supabase):
+הפונקציה `public.run_scheduled_maintenance()` ב-`supabase/migrations/0002_scheduled_jobs.sql` (מופעלת אוטומטית כל שעה דרך `pg_cron` ב-Supabase, כפי שמגדירה `0003_transition_rpc_and_cron.sql`; אין צורך ב-Vercel Cron מפני שהאתר נבנה כ-static export):
 1. פקיעת בקשות `pending`/`info_requested` לאחר 72 שעות.
 2. פקיעת בקשות `accepted` לאחר 7 ימים והחזרת ההטבה ל-`active` אם חלון הזכאות (לפי `Asia/Jerusalem`) עדיין פתוח.
 3. פתיחת בירור מנהל (`disputed`) אוטומטית לבקשות `purchased` לאחר 14 יום ללא אישור קונה.
