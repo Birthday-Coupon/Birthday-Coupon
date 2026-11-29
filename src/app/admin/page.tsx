@@ -82,7 +82,9 @@ export default function AdminPage() {
   const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
   const [storeSuggestions, setStoreSuggestions] = useState<StoreSuggestion[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
+  const [reportsError, setReportsError] = useState<string | null>(null);
   const [userNames, setUserNames] = useState<Record<string, string>>({});
+  const [reloadKey, setReloadKey] = useState(0);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingStoreId, setEditingStoreId] = useState<string | null>(null);
   const [legalityStatus, setLegalityStatus] = useState<LegalityStatus>("conditional");
@@ -101,6 +103,7 @@ export default function AdminPage() {
     if (mode !== "supabase" || !isStaff) return;
     const supabase = createSupabaseBrowserClient();
     if (!supabase) return;
+    setReportsError(null);
     void Promise.all([
       supabase.from("contact_messages").select("*").order("created_at", { ascending: false }),
       supabase.from("store_suggestions").select("*").order("created_at", { ascending: false }),
@@ -114,7 +117,12 @@ export default function AdminPage() {
       if (cRes.data) setContactMessages(cRes.data as ContactMessage[]);
       if (sRes.data) setStoreSuggestions(sRes.data as StoreSuggestion[]);
       if (pvRes.data) setPageViews(pvRes.data as PageViewRow[]);
-      if (rRes.data) {
+      if (rRes.error) {
+        // A failed read used to be indistinguishable from an empty queue, so a
+        // moderation backlog could look like "nothing to do".
+        setReports([]);
+        setReportsError(rRes.error.message);
+      } else if (rRes.data) {
         const rows = rRes.data as Report[];
         setReports(rows);
         const ids = [
@@ -138,7 +146,7 @@ export default function AdminPage() {
         }
       }
     });
-  }, [mode, isStaff]);
+  }, [mode, isStaff, reloadKey]);
 
   const handleReplyContact = async (msg: ContactMessage) => {
     const reply = (replyDrafts[msg.id] ?? "").trim();
@@ -688,7 +696,21 @@ export default function AdminPage() {
 
         {tab === "reports" && (
           <div className="space-y-4">
-            {reports.length === 0 ? (
+            {reportsError ? (
+              <div role="alert" className="clay-card border border-rose-200 p-6 text-center">
+                <p className="text-sm font-extrabold text-rose-900">טעינת הדיווחים נכשלה</p>
+                <p className="mt-2 text-xs text-rose-800">
+                  לא ניתן לדעת אם יש דיווחים ממתינים. השגיאה מהשרת: {reportsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReloadKey((key) => key + 1)}
+                  className="mt-4 rounded-full bg-rose-100 px-4 py-2 text-xs font-bold text-rose-900"
+                >
+                  ניסיון טעינה חוזר
+                </button>
+              </div>
+            ) : reports.length === 0 ? (
               <div className="clay-card p-8 text-center text-sm text-[#5a4c73]">
                 אין דיווחי משתמשים כרגע.
               </div>
