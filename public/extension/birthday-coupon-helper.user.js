@@ -98,7 +98,7 @@
               return;
             }
           }
-        } catch (e) {
+        } catch {
           // Fallback to stale cache if available
         }
         if (cached && Array.isArray(cached.stores)) {
